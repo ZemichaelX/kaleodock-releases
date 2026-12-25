@@ -1,0 +1,44 @@
+# Puts the wallpapers into one release, wallpapers-v1. Run by hand by the
+# owner: Actions, Publish wallpapers, Run workflow.
+#
+# The pictures wait on the branch wallpapers-files with SHA256SUMS. A file
+# that isn't the listed one stops everything. Files already in the release
+# are never replaced, so a second run only adds what is missing.
+name: Publish wallpapers
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: publish-wallpapers
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: wallpapers-v1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: wallpapers-files
+      - name: Every picture is the listed one
+        run: |
+          sha256sum --quiet --strict -c SHA256SUMS
+          test "$(ls files | wc -l)" = "$(wc -l < SHA256SUMS)"
+          test "$(wc -l < SHA256SUMS)" = 149
+      - name: Into the release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --target main --latest=false --title "Wallpapers" \
+              --notes "The extra wallpapers of Kaleo Dock. The app downloads one when you pick it. For the app itself go to https://kaleodock.com"
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > there
+          (cd files && ls) | sort > want
+          comm -13 there want > missing
+          echo "$(wc -l < missing) to upload"
+          while read -r name; do gh release upload "$TAG" "files/$name"; done < missing
+      - name: The release has every file, whole
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"' | sort > got
+          (cd files && stat -c '%n %s' *) | sort > want
+          diff got want && echo "$(wc -l < got) files, all whole"
